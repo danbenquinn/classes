@@ -31,6 +31,20 @@ const C=Object.assign({ floor:4.46, dists:[0,8,16,24,32], maxAgeMin:120,
 const ok=Number.isFinite, A=()=>S.answers;
 const teacher=()=>typeof ungated==="function" && ungated();
 
+/* ------------------------------ the make-up deck (2026-12-02) ------------------------------
+   CONFIG.makeup (seed_deck.py, from the manifest's `makeup: yes`): for students who missed the workshop and do it
+   on their own time. The engine puts "Load sample data" on every step that takes data (Quinn's whistle notes and
+   stairwell readings); here, the hallway gets the same button and never looks for a class run, the stairwell's
+   password is simply given, and the group step says what kind of deck this is. Every question still gates. */
+const makeup=!!(typeof CONFIG!=="undefined" && CONFIG && CONFIG.makeup);
+if(makeup && typeof NARR!=="undefined"){
+  const byId=id=>NARR.find(x=>x.id===id);
+  const g=byId("group"); if(g) g.lead='<p class="w6-mk"><b>Make-up version.</b> Wherever the workshop asks you to take data, a <b>Load sample data</b> button fills in data Quinn collected. Every question still needs an answer, and your Submit at the end counts the same.</p>'+g.lead;
+  const h=byId("h-table"); if(h && h.lead.indexOf("measured in the hallway")>=0)
+    h.lead=h.lead.replace(/You.re looking at the data we measured in the hallway/, "In class, five phones timed a sync ping and then a test ping in the hallway: one stayed beside the ping while the other four walked out to 8, 16, 24 and 32 m. Load a sample run to see it");
+  const t=byId("p-stair-trip"); if(t) t.lead='<p><b>Part 1 · Pressure in the stairwell.</b> In class, groups carried a phone with phyphox and a laptop to the bottom of the stairwell, by the elevator, where a password waited under a cinder block. You\'ll use Quinn\'s stairwell readings instead. The password is <b>HeavyAsTheAirAboveYou</b>.</p>';
+}
+
 /* ------------------------------ building a slot ------------------------------ */
 function put(key, headers, cols, name){
   const P=panelByKey(key); if(!P) return;
@@ -160,6 +174,13 @@ async function fetchOne(d){
 // (2026-11-28, Daniel) A check never wipes what is on screen: nothing newer found leaves the current data (class run or
 // simulated) in place and says so in the status note. Teacher mode still falls back to the simulated run by itself.
 async function loadHall(force){
+  // a make-up deck never looks for a class run: the sample, on the button, or by itself once h-table is behind them
+  if(makeup && !teacher()){
+    if(H.rows) return;
+    const i=NARR.findIndex(x=>x.hall==="table");
+    if(force || (i>=0 && i<S.step && typeof stepComplete==="function" && stepComplete(i))) useSample("make-up");
+    else paintAll();
+    return; }
   if(!force && (H.state==="loading" || H.state==="live" || H.state==="sample")) return;
   const prevAt=H.at, had=!!H.rows;
   H.state="loading"; H.msg="Checking…"; paintAll();
@@ -224,13 +245,24 @@ function paint(st){
     h+='</table></div>'; });
   // one line under the table: what's shown, two links, and a status note at the right (2026-11-28, Daniel)
   const what = !H.rows ? "No data yet" : H.src==="live" ? "Data captured at "+fmtAt(H.at) : "Simulated data";
-  h+='</div><div class="w6-src"><span><b>'+what+'</b> · <a href="#" data-w6="reload">Check for a new run</a> · <a href="#" data-w6="sample">Load simulated data</a></span>'
-    +'<span class="w6-stat">'+(H.msg||"")+'</span></div>';
+  h+='</div><div class="w6-src"><span><b>'+what+'</b>'+(makeup && !teacher() ? '' : ' · <a href="#" data-w6="reload">Check for a new run</a> · <a href="#" data-w6="sample">Load simulated data</a>')+'</span>'
+    +'<span class="w6-stat">'+(makeup && !teacher() ? '' : (H.msg||""))+'</span></div>';
   el.innerHTML=h;
   if(typeof typesetMath==="function") typesetMath(el);
 }
 document.addEventListener("click", e=>{ const a=e.target.closest("[data-w6]"); if(!a) return; e.preventDefault();
   if(a.dataset.w6==="reload") loadHall(true); else useSample("chosen on the deck"); });
+
+// the make-up deck's hallway lever, styled and placed like the engine's own "Load sample data" (top of the prose)
+function hallButton(){
+  const prose=document.querySelector("#stepbody .deck-prose"); if(!prose || prose.querySelector(".w6-hallbtn")) return;
+  const row=document.createElement("div"); row.className="samplerow w6-hallbtn";
+  const b=document.createElement("button"); b.className="deck-go";
+  const done=()=>{ b.disabled=true; b.textContent="Sample data loaded ✓"; };
+  b.textContent="Load sample data"; if(H.rows) done();
+  b.addEventListener("click",()=>{ useSample("make-up"); done(); });
+  row.appendChild(b); prose.insertBefore(row, prose.firstChild);
+}
 
 /* ------------------------------ the hooks ------------------------------ */
 function onStep(){
@@ -240,6 +272,8 @@ function onStep(){
   if(ks.indexOf("wplot")>=0) buildWhistle();
   if(st.hall || ks.indexOf("hall")>=0){ if(H.rows) buildHall(); loadHall(false); }
   if(st.hall){ lastStage=null; paint(st); }
+  if(makeup){ S.answers.makeup=1;                 // rides along in the Submit, so the report can tell make-ups apart
+    if(st.hall==="table" && !teacher()) hallButton(); }
   if(st.vidclock) clock(st);
   if(st.stairlive) stairLive();
   document.body.classList.toggle("w6-stair4", !!st.stairlive);

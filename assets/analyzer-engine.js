@@ -2211,6 +2211,9 @@ const TEACHER_HASH = 8234105873185065;   // type this word, unmodified, anywhere
 const TEACHER_MAXLEN = 24;     // longest password we will look for in the rolling buffer
 let TEACHER = false;
 function ungated(){ return INSTRUCTOR || TEACHER; }
+// the sample-data lever: teacher mode, or a make-up deck (CONFIG.makeup), where it is the student's own (2026-12-02)
+function makeupOnly(){ return !ungated() && typeof CONFIG!=="undefined" && !!(CONFIG && CONFIG.makeup); }
+function sampleLever(){ return ungated() || makeupOnly(); }
 function setTeacher(on){
   TEACHER = !!on;
   let badge=$("teacherbadge");
@@ -2429,24 +2432,30 @@ function renderStep(){
   // (2026-11-28) also when the deck's per-slot samples, DEMO_CSVS, cover one of the step's own slots (Thunder and
   // Lightning's five whistle notes, which are recorded live, so DEMO_CSV is empty there)
   const slotDemo = typeof DEMO_CSVS!=="undefined" && DEMO_CSVS && [].concat(st.slots||[], (st.live&&st.live.slots)||[]).some(k=>DEMO_CSVS[k]);
-  if(st.gate==="data" && ungated() && ((typeof DEMO_CSV!=="undefined" && DEMO_CSV) || slotDemo)){
+  // MAKE-UP DECKS (2026-12-02, Thunder and Lightning): `CONFIG.makeup` puts this lever in front of EVERY student, but
+  // only for the step's own slots (so one click never fills a later step's data), and nothing else opens: every
+  // question still has to be answered. Off unless a deck sets it.
+  const mkOnly = makeupOnly();
+  if(st.gate==="data" && sampleLever() && ((!mkOnly && typeof DEMO_CSV!=="undefined" && DEMO_CSV) || slotDemo)){
     const row=document.createElement("div"); row.className="samplerow";
     const btn=document.createElement("button"); btn.className="deck-go"; btn.textContent="Load sample data";
-    btn.addEventListener("click",()=>{ if(loadDemoData()){ btn.disabled=true; btn.textContent="Sample data loaded ✓"; } });
+    const own=[].concat(st.slots||[], (st.live&&st.live.slots)||[]);
+    btn.addEventListener("click",()=>{ if(loadDemoData(mkOnly ? own : undefined)){ btn.disabled=true; btn.textContent="Sample data loaded ✓"; } });
     row.appendChild(btn); prose.insertBefore(row, prose.firstChild);
   }
   // …and the same lever for a step whose measurement is TYPED, not loaded (Sportsball's stairwell gaps,
   // 2026-10-11): CONFIG.samples maps an input key to a sample value; in TEACHER MODE a step with any such
   // input gets the button, which fills those boxes exactly as typing would. Still teacher-only, same reason.
   { const SMP=(typeof CONFIG!=="undefined" && CONFIG && CONFIG.samples) || {};
-    const sk=fieldsOf(st).map(f=>f.key).filter(k=>SMP[k]!=null);
-    if(sk.length && ungated() && st.gate!=="data"){
+    const mkKeys=mkOnly ? (CONFIG.makeup.samples||[]) : [];   // a make-up deck offers only the MEASUREMENTS, never answers
+    const sk=fieldsOf(st).map(f=>f.key).filter(k=>SMP[k]!=null && (!mkOnly || mkKeys.indexOf(k)>=0));
+    if(sk.length && sampleLever() && st.gate!=="data"){
       const row=document.createElement("div"); row.className="samplerow";
       // CONFIG.sampleGroups: [{label, keys}] — a step holding any key of a group loads the WHOLE group, so one
       // click fills every page of a run (Sportsball: all five bounce pages from the basketball page). Keys on
       // other steps go straight into the answers, exactly as if typed there.
       const grps=((typeof CONFIG!=="undefined" && CONFIG && CONFIG.sampleGroups) || []).filter(g=>g.keys.some(k=>sk.includes(k)));
-      const all=[...new Set(sk.concat(...grps.map(g=>g.keys)))].filter(k=>SMP[k]!=null);
+      const all=[...new Set(sk.concat(...grps.map(g=>g.keys)))].filter(k=>SMP[k]!=null && (!mkOnly || mkKeys.indexOf(k)>=0));
       const btn=document.createElement("button"); btn.className="deck-go";
       btn.textContent="Load sample data"+(grps.length ? " ("+grps.map(g=>g.label).join(", ")+")" : "");
       btn.addEventListener("click",()=>{ let n=0;
@@ -3522,14 +3531,14 @@ updateCtx(); renderStep(); resize();
    cannot collect their own data — a phone that will not export, a body they would rather not jump
    with, ten minutes left — gets the sample loaded on their own laptop and does the whole analysis for
    real. Before this the only copy of the data was in a file Daniel had on his machine. */
-function loadDemoData(){
+function loadDemoData(only){                 // `only`: a list of slot keys (a make-up deck's per-step lever); omitted, everything
   let any=false;
   // fileName is set here too, not just in handleFile — the copy-out summary prints it, and anyone
   // checking that step wants to see something other than "(no file loaded)" under every heading.
-  try{ if(typeof DEMO_CSV!=="undefined" && DEMO_CSV){
+  try{ if(!only && typeof DEMO_CSV!=="undefined" && DEMO_CSV){
     S.panels[0].fileName="(sample data)"; ingestParsed(parseCSV(DEMO_CSV), S.panels[0]); any=true; } }catch(e){}
   try{ if(typeof DEMO_CSVS!=="undefined" && DEMO_CSVS) Object.keys(DEMO_CSVS).forEach(k=>{
-    const P=panelByKey(k); if(P && DEMO_CSVS[k]){
+    const P=panelByKey(k); if(P && DEMO_CSVS[k] && (!only || only.indexOf(k)>=0)){
       P.fileName="(sample data — "+(P.label||k)+")"; ingestParsed(parseCSV(DEMO_CSVS[k]),P); any=true; } }); }catch(e){}
   if(any){ render(); setReadout(); refreshNext(); }
   return any;
