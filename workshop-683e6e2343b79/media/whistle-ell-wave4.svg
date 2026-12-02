@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-52 -10 826 170" width="826" height="170">
+<path d="M 130 100 L -11 100 A 11 11 0 0 0 -11 122 L 59 122 q 20 0 20 18 q 0 14 -14 14 q -10 0 -10 -10" fill="none" stroke="#b9bdc3" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="146" y="86" width="494" height="28" fill="#2f63c4"/>
+<rect x="146" y="91" width="494" height="4" fill="#ffffff" fill-opacity="0.28"/>
+<rect x="146" y="108" width="494" height="6" fill="#1f4690"/>
+<rect x="128" y="83" width="22" height="34" rx="9" fill="#ecebe6"/>
+<path d="M 636 80 L 740 80 Q 744 80 744 84 L 744 91 Q 744 95 739 95 L 688 118 L 636 118 Z" fill="#ecebe6"/>
+<rect x="658" y="80" width="15" height="10" rx="2" fill="#4a4d52"/>
+<defs><linearGradient id="sq" x1="0" x2="1" y1="0" y2="0"><stop offset="0" stop-color="#ffffff" stop-opacity="0"/><stop offset="0.5" stop-color="#ffffff" stop-opacity="0.5"/><stop offset="1" stop-color="#ffffff" stop-opacity="0"/></linearGradient><linearGradient id="st" x1="0" x2="1" y1="0" y2="0"><stop offset="0" stop-color="#000000" stop-opacity="0"/><stop offset="0.5" stop-color="#000000" stop-opacity="0.55"/><stop offset="1" stop-color="#000000" stop-opacity="0"/></linearGradient><clipPath id="col"><rect x="441" y="86" width="197" height="28"/></clipPath><clipPath id="room"><rect x="465.5" y="-120" width="400" height="200"/></clipPath></defs>
+<g clip-path="url(#col)"><rect x="637.0" y="86" width="54" height="28" fill="url(#sq)"><animate attributeName="x" values="637.0;414.0;637.0;637.0" keyTimes="0;0.25;0.5;1" dur="0.52s" repeatCount="indefinite"/><animate attributeName="opacity" values="1;0" keyTimes="0;0.5" calcMode="discrete" dur="0.52s" repeatCount="indefinite"/></rect><rect x="637.0" y="86" width="54" height="28" fill="url(#st)" opacity="0"><animate attributeName="x" values="637.0;637.0;414.0;637.0" keyTimes="0;0.5;0.75;1" dur="0.52s" repeatCount="indefinite"/><animate attributeName="opacity" values="0;1" keyTimes="0;0.5" calcMode="discrete" dur="0.52s" repeatCount="indefinite"/></rect></g>
+<rect x="429" y="89" width="12" height="22" rx="3" fill="none" stroke="#ecebe6" stroke-width="2" stroke-dasharray="4 3"/>
+<line x1="126" y1="100" x2="148" y2="100" stroke="#8d939b" stroke-width="4" stroke-linecap="round"/>
+<line x1="154" y1="100" x2="425" y2="100" stroke="#f2f2ef" stroke-width="4.5" stroke-linecap="round" stroke-dasharray="10 8"/>
+<line x1="441" y1="76" x2="441" y2="42" stroke="#9aa0a6" stroke-width="1.6" stroke-dasharray="4.0 4.0"/>
+<line x1="664" y1="76" x2="664" y2="42" stroke="#9aa0a6" stroke-width="1.6" stroke-dasharray="4.0 4.0"/>
+<line x1="450.0" y1="50" x2="655.0" y2="50" stroke="#f2f2ef" stroke-width="2.6"/>
+<path d="M 441 50 l 12.0 -7.0 l 0 14.0 z" fill="#f2f2ef"/>
+<path d="M 664 50 l -12.0 -7.0 l 0 14.0 z" fill="#f2f2ef"/>
+<text x="552.5" y="34.0" text-anchor="middle" font-family="Inter, -apple-system, 'Segoe UI', sans-serif" font-size="34.0" fill="#f2f2ef"><tspan font-style="italic">ℓ</tspan></text>
+<g clip-path="url(#room)"><circle cx="665.5" cy="80" r="6" fill="none" stroke="#ffffff" stroke-width="3" opacity="0"><animate attributeName="r" values="6;95" dur="1.560s" begin="0.260s" repeatCount="indefinite"/><animate attributeName="opacity" values="0.6;0" dur="1.560s" begin="0.260s" repeatCount="indefinite"/></circle><circle cx="665.5" cy="80" r="6" fill="none" stroke="#ffffff" stroke-width="3" opacity="0"><animate attributeName="r" values="6;95" dur="1.560s" begin="0.780s" repeatCount="indefinite"/><animate attributeName="opacity" values="0.6;0" dur="1.560s" begin="0.780s" repeatCount="indefinite"/></circle><circle cx="665.5" cy="80" r="6" fill="none" stroke="#ffffff" stroke-width="3" opacity="0"><animate attributeName="r" values="6;95" dur="1.560s" begin="1.300s" repeatCount="indefinite"/><animate attributeName="opacity" values="0.6;0" dur="1.560s" begin="1.300s" repeatCount="indefinite"/></circle></g>
+</svg>

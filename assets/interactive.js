@@ -6339,6 +6339,506 @@
     return sim;
   }
 
+  // ---- Tightrope (Class X, 2026-11-23) -------------------------------------------------------------------
+  // A walker on a wire, seen from the front, with Practice 3's pole: the walker a uniform rod (70 kg, 1.8 m)
+  // tipping about her feet, the pole 20 kg with I = 135 kg·m² (a uniform 9 m pole's), held at her hands
+  // 0.92 m up and DRAWN 5.4 m long (most of its mass in end weights, not drawn). Same equations, same
+  // numbers as gen/tightrope.py and its X5 clips. Every arrow and arc is an EXTERNAL force or torque on
+  // walker + pole about her feet — the two weights and, in the game, the wind. Her arms (slide the pole,
+  // twist it) are internal and never drawn.
+  //
+  // FOUR BEATS on one slide (Daniel, 2026-11-23), driven by deck.js's sim contract:
+  //   on entry  stage 0 — upright and still, arrows only, no text. The wire's push (purple) acts at her feet: no arm, no torque.
+  //   → play()  she starts to lean (a tiny wobble, pole held rigid) and FREEZES at 5°: both gravity arcs
+  //             now curl the way she is falling — from here, things get worse.
+  //   → stage 1 she reacts (twist + slide; the clip's own LQR, ported), comes back upright, freezes.
+  //   → stage 2 a bot plays the game (seeded wind, same every time), still arrows only, no text.
+  //   → stage 3 the game: ←/→ slide, Z/X twist, space starts. ←/→/Z/X/space are captured on this stage
+  //             only (PgDn or the phone remote leaves the slide).
+  //   → next slide.
+  // Half speed throughout. The game's wind is the only extra force: a sideways push at her center of
+  // mass, growing slowly (a good player lasts about a minute).
+  const TR = (() => {
+    // 2026-12-02 (Daniel, "a middle ground"): her center of mass raised to 1.10 m (a little top-heavy; a real one
+    // sits near 1.0 m) and the pole lowered to her hands at 0.85 m, so the two center-of-mass marks sit 0.25 m apart
+    // and her weight and the pole's start from visibly different places. Was RCM 0.9, H 0.92 (a uniform 1.8 m rod).
+    const G = 9.8, MB = 70, LB = 1.8, RCM = 1.1, IB = MB * (RCM * RCM + LB * LB / 12);
+    const H = 0.85, MP = 20, IP = MP * 81 / 12, KG = MB * RCM + MP * H;
+    const C = {
+      G, MB, LB, RCM, IB, H, MP, IP, KG, POLE_LEN: 5.4,
+      TAU_MAX: 420, T_ACT: 0.06, K_HOLD: 260, C_HOLD: 160, LIM: 0.7, V_SLIDE: 1.1, T_SLIDE: 0.12,
+      S_MAX: 0.5,   // her reach along the pole, each way (2026-12-02, Daniel: 1.6 m was "way too far")
+      FALL: 25 * Math.PI / 180, TIP_TO_FALL: 1.0, SPEED: 0.5,
+      // intro (= gen/tightrope.py): wobble, react at 5°, LQR gains from its Riccati solve. UNUSED since 2026-12-02 (the
+      // lean and catch beats were cut), and these gains are for the old RCM 0.9 / H 0.92: re-solve before reviving it.
+      THETA0: 0.0017453292519943296, T_REACT: 2.4593958543446193, T_BLEND: 0.15, INTRO_T: 6.5,
+      K: [[4694.7173255191565, 1598.726994061367, -852.9288639963802, -1039.241095892012, 841.2048435865801, 321.25807453014113],
+          [66.43084156586686, 22.641357250198553, -30.139251979338418, -31.53237436828552, 27.29178850776873, 10.423246084364166]],
+      WIND0: 8, WIND_RATE: 0.6, WIND_MAX: 150,   // N, N/s: about 56 N after a minute (0.6 since the reach was trimmed and her center of mass raised: the retuned bot's rounds run 31–56 s)
+    };
+    function accel(y, tau, sdd, Fw, g) {
+      const [th, thd, ph, phd, s, sd] = y, G = g === undefined ? C.G : g;   // g = 0: the space version
+      const aw = -Math.sin(th + ph), au = Math.cos(th + ph), we = au;
+      const m11 = IB + MP * H * H, m12 = MP * H * s * aw, m22 = IP + MP * s * s;
+      const r1 = G * Math.sin(th) * KG + tau + Fw * RCM * Math.cos(th)
+               - MP * H * (sdd * au + 2 * sd * phd * aw - s * phd * phd * au);
+      const r2 = -MP * G * s * Math.cos(ph) + tau - MP * s * (-H * thd * thd * we + 2 * sd * phd);
+      const det = m11 * m22 - m12 * m12;
+      return [thd, (r1 * m22 - m12 * r2) / det, phd, (m11 * r2 - m12 * r1) / det, sd, sdd];
+    }
+    // FREE FLOAT (the space version, 2026-12-02, Daniel: "pivot about a shared center of mass"): no outside
+    // force or torque, so the shared center of mass of walker + pole stays put and their total angular momentum
+    // about it stays zero. Same coordinates as accel() (θ her lean, φ the pole, s the slide, s prescribed by her
+    // arms), same arm torque τ. Lagrangian: T = ½·IBC·θ̇² + ½·IP·φ̇² + ½·μ·|q̇|², q = A·e(θ) + s·u(φ) the pole's
+    // center seen from hers (A = H − RCM, hands above her center of mass), μ = MB·MP/(MB+MP). The ∂T/∂θ, ∂T/∂φ
+    // terms cancel the J̇·q̇ terms exactly, leaving  IBC·θ̈ + μ·Jθ·q̈ = τ  and  IP·φ̈ + μ·Jφ·q̈ = τ.
+    const MTOT = MB + MP, MU = MB * MP / MTOT, A_H = H - RCM, IBC = MB * LB * LB / 12;
+    function accelSpace(y, tau, sdd) {
+      const [th, thd, ph, phd, s, sd] = y;
+      const e = [Math.sin(th), Math.cos(th)], ep = [Math.cos(th), -Math.sin(th)];
+      const u = [Math.cos(ph), Math.sin(ph)], up = [-Math.sin(ph), Math.cos(ph)];
+      const Jt = [A_H * ep[0], A_H * ep[1]], Jp = [s * up[0], s * up[1]];
+      const c = [0, 1].map(i => -A_H * thd * thd * e[i] + 2 * sd * phd * up[i] - s * phd * phd * u[i] + sdd * u[i]);
+      const dot = (a, b) => a[0] * b[0] + a[1] * b[1];
+      const m11 = IBC + MU * dot(Jt, Jt), m12 = MU * dot(Jt, Jp), m22 = IP + MU * dot(Jp, Jp);
+      const r1 = tau - MU * dot(Jt, c), r2 = tau - MU * dot(Jp, c), det = m11 * m22 - m12 * m12;
+      return [thd, (r1 * m22 - m12 * r2) / det, phd, (m11 * r2 - m12 * r1) / det, sd, sdd];
+    }
+    // The arms' force on the POLE, free floating (2026-12-02, Daniel: draw equal and opposite forces): with the shared
+    // center of mass fixed, the pole's center accelerates at (MB/MTOT)·q̈, so the force on it is MU·q̈; on her, −MU·q̈.
+    function spaceArmForce(y, tau, sdd) {
+      const [th, thd, ph, phd, s, sd] = y, a = accelSpace(y, tau, sdd), thdd = a[1], phdd = a[3];
+      const e = [Math.sin(th), Math.cos(th)], ep = [Math.cos(th), -Math.sin(th)];
+      const u = [Math.cos(ph), Math.sin(ph)], up = [-Math.sin(ph), Math.cos(ph)];
+      return [0, 1].map(i => MU * (A_H * ep[i] * thdd + s * up[i] * phdd
+        - A_H * thd * thd * e[i] + 2 * sd * phd * up[i] - s * phd * phd * u[i] + sdd * u[i]));
+    }
+    // where her feet are, free floating: the shared center of mass stays at GC (her feet start at the origin)
+    const GC = [0, RCM + MP * A_H / MTOT];
+    function feetSpace(y) {
+      const [th, , ph, , s] = y, e = [Math.sin(th), Math.cos(th)], u = [Math.cos(ph), Math.sin(ph)];
+      const q = [A_H * e[0] + s * u[0], A_H * e[1] + s * u[1]];
+      return [GC[0] - MP / MTOT * q[0] - RCM * e[0], GC[1] - MP / MTOT * q[1] - RCM * e[1]];
+    }
+    function rk4(y, t, dt, f) {
+      const add = (a, b, k) => a.map((v, i) => v + k * b[i]);
+      const k1 = f(y, t), k2 = f(add(y, k1, dt / 2), t + dt / 2), k3 = f(add(y, k2, dt / 2), t + dt / 2), k4 = f(add(y, k3, dt), t + dt);
+      return y.map((v, i) => v + dt / 6 * (k1[i] + 2 * k2[i] + 2 * k3[i] + k4[i]));
+    }
+    const smoother = x => { x = Math.max(0, Math.min(1, x)); return x * x * x * (x * (6 * x - 15) + 10); };
+    // the intro's controls: rigid hold until she reacts, then the LQR (blended in over T_BLEND)
+    function introControl(t, y) {
+      const rigid = [-4000 * (y[2] + y[0]) - 400 * (y[3] + y[1]), -10 * y[4] - 6 * y[5]];
+      const b = smoother((t - C.T_REACT) / C.T_BLEND);
+      const u = C.K.map(r => -r.reduce((a, k, i) => a + k * y[i], 0));
+      return [(1 - b) * rigid[0] + b * u[0], (1 - b) * rigid[1] + b * u[1]];
+    }
+    // the game's arms: wrists gently hold the pole square to her, keys add a twist / set a slide speed
+    // A key is a COMMAND; her arms answer it over T_ACT (muscle activation, Daniel 2026-11-23: the wire's push
+    // jumped on every key press). keyCmd → the target; actuate() eases the live command toward it each step.
+    // Everything that reaches the equations is therefore continuous in time, and so is every drawn force.
+    function keyCmd(keys) {
+      return { tau: (keys.z ? C.TAU_MAX : 0) - (keys.x ? C.TAU_MAX : 0),     // Z: left end down · X: right end down
+               v: (keys.right ? C.V_SLIDE : 0) - (keys.left ? C.V_SLIDE : 0) };
+    }
+    function actuate(act, target, dt) {
+      const k = Math.min(dt / C.T_ACT, 1);
+      act.tau += (target.tau - act.tau) * k; act.v += (target.v - act.v) * k;
+    }
+    function gameControl(y, act, free) {                 // free: no wrist spring (the space version), damping only
+      const [th, thd, ph, phd, s, sd] = y, rel = ph + th;
+      let tau = (free ? 0 : -C.K_HOLD * rel) - C.C_HOLD * (phd + thd) + act.tau;
+      if (Math.abs(rel) > C.LIM) tau -= 4000 * (rel - Math.sign(rel) * C.LIM);      // wrists run out of range
+      let v = act.v;                                        // the slide eases to a stop at the end of her reach
+      if (v > 0) v *= Math.max(0, Math.min(1, (C.S_MAX - s) / 0.15));
+      if (v < 0) v *= Math.max(0, Math.min(1, (C.S_MAX + s) / 0.15));
+      return [tau, (v - sd) / C.T_SLIDE];
+    }
+    // seeded wind: three slow sines + occasional gusts, amplitude growing with time
+    function makeWind(seed) {
+      let s = seed >>> 0; const rnd = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
+      const ph = [rnd() * 6.28, rnd() * 6.28, rnd() * 6.28];
+      let gT = 3 + 2 * rnd(), gD = 1, gA = 0;
+      const level = t => Math.min(C.WIND0 + C.WIND_RATE * t, C.WIND_MAX);
+      return {
+        level,
+        force(t) {
+          const a = level(t);
+          let f = a * (0.55 * Math.sin(0.7 * t + ph[0]) + 0.3 * Math.sin(1.9 * t + ph[1]) + 0.15 * Math.sin(4.3 * t + ph[2]));
+          if (t > gT && t < gT + gD) { const u = (t - gT) / gD; f += gA * Math.sin(Math.PI * u) ** 2; }
+          return f;
+        },
+        tick(t) { if (t > gT + gD) { gT = t + 1.5 + 3 * rnd(); gD = 0.6 + 0.8 * rnd(); gA = (rnd() < 0.5 ? -1 : 1) * level(t) * (0.8 + 0.8 * rnd()); } },
+      };
+    }
+    // the demo bot (stage 2): sees the true state, decides 30× a second, presses keys like a player
+    const BOT = { d: 0.717, b: 0.234, dz: 0.022, ks: 6.252, ds: 0.899, sz: 0.059 };   // retuned headless 2026-12-02 for RCM 1.1, H 0.85, reach 0.5 m, wind 0.6 N/s (was d .533 b .315 dz .025 ks 4.509 ds .987 sz .057)
+    function botKeys(y) {
+      const [th, thd, ph, , s] = y, e = th + BOT.d * thd, tw = e + BOT.b * (ph + th);
+      const sT = Math.max(-1.5, Math.min(1.5, -BOT.ks * (th + BOT.ds * thd)));
+      return { x: tw > BOT.dz, z: tw < -BOT.dz, left: s > sT + BOT.sz, right: s < sT - BOT.sz };
+    }
+    return { C, accel, accelSpace, feetSpace, spaceArmForce, rk4, introControl, keyCmd, actuate, gameControl, makeWind, botKeys, BOT };
+  })();
+
+  // SPACE VERSION (data-space, Class X 2026-12-02, Daniel): the same walker, pole, arms, keys and limits with
+  // no gravity, no wire and no wind, so nothing can make her fall: twist or slide the pole and her body
+  // answers (angular momentum about her feet stays zero; her feet stay the pivot, as on the wire). No stages,
+  // no score, no restarts: the keys are live from entry, the HUD shows only the keys, and → leaves the slide.
+  // (Its first draft, earlier the same day, pinned her feet as on the wire; Daniel found that more confusing.)
+  // FREE FLOATING (2026-12-02, Daniel): she and the pole turn about their SHARED center of mass (TR.accelSpace),
+  // not about her feet. Different from the wire on purpose: on the wire the wire holds her feet.
+  class Tightrope extends SimBase {
+    constructor(canvas, opts) {
+      super(canvas);
+      this.section = opts.section; this.readonly = !!opts.readonly;
+      this.space = !!(opts.section && opts.section.hasAttribute("data-space"));
+      this.keys = {}; this.best = 0; this.botSeed = 16;   // seed 16: the retuned bot lasts ~56 s, then the wind wins (2026-12-02)
+      this.reset();
+    }
+    // camera: 3.8 m tall, centered on y = 0.55 m (her feet at y = 0), like the clips
+    resize() {
+      super.resize();
+      this.ppm = this.H / 3.8; this.cx = this.W / 2;
+      this.ss = this.H / HOUSE.frameH;                    // house style sizes are fractions of frame height
+    }
+    sx(x) { return this.cx + x * this.ppm; }
+    sy(y) { return this.H / 2 - (y - 0.55) * this.ppm; }
+
+    reset() {
+      const C = TR.C;
+      this.stage = 0; this.everPlayed = false;
+      this.y = [0, 0, 0, 0, 0, 0]; this.t = 0; this.acc = 0;
+      this.mode = "still";                               // still | intro | frozen | game | tip | fall | gone | ready
+      this.fall = null; this.clock = 0; this.score = 0; this.wind = null; this.Fw = 0;
+      this.keys = {}; this.act = { tau: 0, v: 0 }; this.botNext = 0;
+      this.introStop = C.T_REACT;
+      if (this.space) { this.stage = 3; this.mode = "space"; this.everPlayed = true; }
+      // 2026-12-02 (Daniel): the lean and the catch are cut. On entry the bot's round is set up and FROZEN, upright,
+      // so the forces can be explained; → starts the bot, → the game, → leaves.
+      else { this.stage = 2; this._newRound(this.botSeed); this.mode = "botready"; }
+      if (this.render && this.W) this.render();
+    }
+    play() {                                              // first →: the lean begins
+      const C = TR.C;
+      if (this.space) return;
+      if (this.mode === "botready") { this.everPlayed = true; this.mode = "game"; this.t = 0; return; }   // first →: the bot plays
+      if (this.stage !== 0 || this.mode !== "still") return;
+      this.everPlayed = true; this.y = [C.THETA0, 0, -C.THETA0, 0, 0, 0]; this.t = 0; this.mode = "intro";
+      this.introStop = C.T_REACT;
+    }
+    advanceStage() {
+      const C = TR.C;
+      if (this.space) return false;                       // → leaves the slide
+      if (this.stage === 0) {                             // → she reacts
+        if (this.mode === "intro") this._runIntroTo(C.T_REACT);   // pressed early: finish the lean first
+        this.stage = 1; this.mode = "intro"; this.introStop = C.INTRO_T; return true;
+      }
+      if (this.stage === 1) {                             // → the bot plays
+        if (this.mode === "intro") this._runIntroTo(C.INTRO_T);
+        this.stage = 2; this._newRound(this.botSeed); this.mode = "game"; return true;
+      }
+      if (this.stage === 2) {                             // → your turn
+        this.stage = 3; this._newRound(Math.floor(Math.random() * 1e9)); this.mode = "ready"; this.clock = 0; return true;
+      }
+      return false;                                       // → next slide
+    }
+    _newRound(seed) {
+      this.y = [0.002 * (seed % 2 ? 1 : -1), 0, 0, 0, 0, 0]; this.t = 0; this.acc = 0;
+      this.wind = TR.makeWind(seed); this.keys = {}; this.act = { tau: 0, v: 0 }; this.botNext = 0; this.fall = null; this.score = 0;
+    }
+    _runIntroTo(T) {
+      const dt = 1 / 600;
+      while (this.t < T - 1e-9) {
+        const h = Math.min(dt, T - this.t);
+        this.y = TR.rk4(this.y, this.t, h, (st, tt) => { const u = TR.introControl(tt, st); return TR.accel(st, u[0], u[1], 0); });
+        this.t += h;
+      }
+      this.mode = "frozen";
+    }
+    _gameStep(dt) {
+      const C = TR.C;
+      if (this.stage === 2 && this.mode === "game" && this.t >= this.botNext) { this.keys = TR.botKeys(this.y); this.botNext += 1 / 30; }
+      TR.actuate(this.act, TR.keyCmd(this.mode === "game" ? this.keys : {}), dt);   // once she has lost it, her arms let go of the commands
+      const act = this.act, w = this.wind;
+      this.y = TR.rk4(this.y, this.t, dt, (st, tt) => { const u = TR.gameControl(st, act); return TR.accel(st, u[0], u[1], w.force(tt)); });
+      this.t += dt; w.tick(this.t);
+      if (this.mode === "game" && Math.abs(this.y[0]) > C.FALL) {
+        this.mode = "tip"; this.score = this.t; this.keys = {};
+        if (this.stage === 3 && this.t > this.best) this.best = this.t;
+      }
+    }
+    step(now) {
+      const C = TR.C;
+      if (this.last == null) this.last = now;
+      const dtR = Math.min((now - this.last) / 1000, 0.05); this.last = now; this.now = now;
+      this.clock += dtR;
+      const DT = 1 / 600;
+      if (this.mode === "intro") {
+        this.acc += dtR * C.SPEED;
+        while (this.acc >= DT && this.mode === "intro") {
+          this.acc -= DT;
+          this.y = TR.rk4(this.y, this.t, DT, (st, tt) => { const u = TR.introControl(tt, st); return TR.accel(st, u[0], u[1], 0); });
+          this.t += DT;
+          if (this.t >= this.introStop) this.mode = "frozen";
+        }
+      } else if (this.mode === "game" || this.mode === "tip") {
+        this.acc += dtR * C.SPEED;
+        while (this.acc >= DT) { this.acc -= DT; this._gameStep(DT); }
+        if (this.mode === "tip" && Math.abs(this.y[0]) > C.TIP_TO_FALL) {   // off the wire: tumble as one rigid body
+          const [th, thd] = this.y;
+          this.fall = { c0: [C.RCM * Math.sin(th), C.RCM * Math.cos(th)], v0: [thd * C.RCM * Math.cos(th), -thd * C.RCM * Math.sin(th)], w0: thd, tau: 0 };
+          this.mode = "fall";
+        }
+      } else if (this.mode === "space") {                 // no gravity, no wind: just her arms
+        this.acc += dtR * C.SPEED;
+        while (this.acc >= DT) {
+          this.acc -= DT;
+          TR.actuate(this.act, TR.keyCmd(this.keys), DT);
+          const act = this.act;
+          this.y = TR.rk4(this.y, this.t, DT, st => { const u = TR.gameControl(st, act, true); return TR.accelSpace(st, u[0], u[1]); });   // (gameControl's 3rd arg: no wrist spring)
+          this.t += DT;
+        }
+      } else if (this.mode === "fall") {
+        this.fall.tau += dtR;                             // the tumble plays at full speed: it should feel sudden
+        if (this.fall.c0[1] + this.fall.v0[1] * this.fall.tau - 0.5 * C.G * this.fall.tau ** 2 < -4.5) { this.mode = "gone"; this.clock = 0; }
+      } else if (this.mode === "gone" && this.clock > 1.0) {        // a beat of empty wire, then she is back
+        if (this.stage === 2) { this.botSeed += 1; this._newRound(this.botSeed); this.mode = "game"; }
+        else { this._newRound(Math.floor(Math.random() * 1e9)); this.mode = "ready"; this.clock = 0; }
+      }
+      this.render();
+    }
+    // ---- keyboard (stage 3 only) ----
+    keydown(ev) {
+      if (this.stage !== 3 || this.readonly) return false;
+      const k = ev.key;
+      if (k === " " || k === "Spacebar") { if (this.mode === "ready") { this.mode = "game"; this.t = 0; } return true; }
+      if (k === "ArrowLeft") { this.keys.left = true; return true; }
+      if (k === "ArrowRight") { this.keys.right = true; return true; }
+      if (k === "z" || k === "Z") { this.keys.z = true; return true; }
+      if (k === "x" || k === "X") { this.keys.x = true; return true; }
+      return false;
+    }
+    keyup(ev) {
+      if (this.stage !== 3) return false;
+      const k = ev.key;
+      if (k === "ArrowLeft") { this.keys.left = false; return true; }
+      if (k === "ArrowRight") { this.keys.right = false; return true; }
+      if (k === "z" || k === "Z") { this.keys.z = false; return true; }
+      if (k === "x" || k === "X") { this.keys.x = false; return true; }
+      return k === " " || k === "Spacebar";
+    }
+
+    // ---- drawing ----
+    _P(p) { const q = this._tf ? this._tf(p) : p; return [this.sx(q[0]), this.sy(q[1])]; }
+    _poly(pts, color, w) {
+      const ctx = this.ctx; ctx.strokeStyle = color; ctx.lineWidth = w; ctx.lineCap = "round"; ctx.lineJoin = "round";
+      ctx.beginPath(); pts.forEach((p, i) => { const q = this._P(p); i ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1]); }); ctx.stroke();
+    }
+    _force(from, vec, color) {                            // house '-|>' arrow at token sizes (fractions of frame height)
+      const ss = this.ss, o = this._P(from), L = Math.hypot(vec[0], vec[1]) * this.ppm;
+      if (L < 1) return;
+      const hl = HOUSE.arrowHeadLen * ss, minL = hl;
+      const f = Math.max(L, minL) / L, tX = o[0] + vec[0] * this.ppm * f, tY = o[1] - vec[1] * this.ppm * f;
+      this._arrowPx(o[0], o[1], tX, tY, color, 1, { shaftW: HOUSE.arrowStroke * ss, headLen: hl, headHW: HOUSE.arrowHeadHW * ss,
+                                                   dotR: HOUSE.originDot * ss, headStroke: HOUSE.arrowHeadHW * ss * 0.5 });
+    }
+    _momentArm(to) {                                       // dotted white arrow, pivot (her feet) → where the force acts
+      const ctx = this.ctx, a = this._P([0, 0]), b = this._P(to), L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      if (L < 0.15 * this.ppm) return;
+      const ux = (b[0] - a[0]) / L, uy = (b[1] - a[1]) / L, hl = 0.075 * this.ppm, hw = 0.045 * this.ppm;
+      ctx.save(); ctx.strokeStyle = ctx.fillStyle = HOUSE.mass; ctx.globalAlpha = 0.95;
+      ctx.lineWidth = 3.5 * this.H / 1080; ctx.lineCap = "round"; ctx.setLineDash([2 * this.H / 1080, 7 * this.H / 1080]);
+      ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0] - ux * hl, b[1] - uy * hl); ctx.stroke(); ctx.setLineDash([]);
+      ctx.beginPath(); ctx.moveTo(b[0], b[1]); ctx.lineTo(b[0] - ux * hl - uy * hw, b[1] - uy * hl + ux * hw);
+      ctx.lineTo(b[0] - ux * hl + uy * hw, b[1] - uy * hl - ux * hw); ctx.closePath(); ctx.fill(); ctx.restore();
+    }
+    _torqueArc(m, ref, r, color) {                         // about her feet, below them; sweep ∝ |torque|, no threshold: zero at zero
+      const sweep = Math.min(Math.abs(m) / ref, 1) * 120 * Math.PI / 180;
+      if (sweep < 1e-4) return;
+      const ctx = this.ctx, k = Math.min(sweep / (24 * Math.PI / 180), 1);   // under 24° the head shrinks with the arc
+      const mid = Math.PI / 2, a0 = mid - sweep / 2, a1 = mid + sweep / 2, R = r * this.ppm, cx = this.sx(0), cy = this.sy(0);
+      ctx.save(); ctx.strokeStyle = ctx.fillStyle = color; ctx.lineWidth = 11 * this.H / 1080 * Math.max(k, 0.25); ctx.lineCap = "round";
+      ctx.beginPath(); ctx.arc(cx, cy, R, a0, a1); ctx.stroke();
+      const end = m > 0 ? a0 : a1, dir = m > 0 ? -1 : 1;            // counterclockwise (m > 0) runs rightward below the pivot
+      const px = cx + R * Math.cos(end), py = cy + R * Math.sin(end);
+      const tx = -Math.sin(end) * dir, ty = Math.cos(end) * dir, hd = 0.085 * this.ppm * k;
+      ctx.lineWidth = 11 * this.H / 1080 * Math.max(k, 0.25);
+      ctx.beginPath(); ctx.moveTo(px + tx * hd, py + ty * hd);
+      ctx.lineTo(px - tx * hd * 0.2 - ty * hd * 0.72, py - ty * hd * 0.2 + tx * hd * 0.72);
+      ctx.lineTo(px - tx * hd * 0.2 + ty * hd * 0.72, py - ty * hd * 0.2 - tx * hd * 0.72); ctx.closePath(); ctx.fill();
+      ctx.restore();
+    }
+    // SPACE ONLY (2026-12-02, Daniel): the two centers of mass, and her arms' torque and force, equal and opposite on
+    // the pole and on her, each at its own true center of mass (hers raised to 1.10 m so the two marks stay apart). Arcs in applied blue: +τ on the pole (counterclockwise positive), −τ on her.
+    _spaceArms(Wd, pc) {
+      const chest = Wd([0, TR.C.RCM]);                // her real center of mass (raised to 1.10 m, 2026-12-02)
+      const u = TR.gameControl(this.y, this.act, true), tau = u[0];
+      const F = TR.spaceArmForce(this.y, u[0], u[1]), k = 0.007;       // drawn 7 mm per newton (peaks about 75 N)
+      this._arcAbout(pc, tau, TR.C.TAU_MAX, 0.2, HOUSE.applied, Math.PI / 2);        // on the pole, below its center
+      this._arcAbout(chest, -tau, TR.C.TAU_MAX, 0.17, HOUSE.applied, -Math.PI / 2);  // on her, above her chest
+      this._force(pc, [F[0] * k, F[1] * k], HOUSE.applied);
+      this._force(chest, [-F[0] * k, -F[1] * k], HOUSE.applied);
+      this._cmMark(pc); this._cmMark(chest);
+    }
+    _cmMark(p) {                                         // the house center-of-mass symbol (Collision1D's)
+      const ctx = this.ctx, q = this._P(p), R = Math.max(0.05 * this.ppm, 8), col = HOUSE.normal, cx = q[0], cy = q[1];
+      ctx.save(); ctx.fillStyle = "#f0f0f5"; ctx.beginPath(); ctx.arc(cx, cy, R, 0, TAU); ctx.fill(); ctx.fillStyle = col;
+      ctx.beginPath(); ctx.moveTo(cx, cy); ctx.arc(cx, cy, R, -Math.PI / 2, 0); ctx.closePath(); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(cx, cy); ctx.arc(cx, cy, R, Math.PI / 2, Math.PI); ctx.closePath(); ctx.fill();
+      ctx.strokeStyle = col; ctx.lineWidth = R * 0.2; ctx.beginPath(); ctx.arc(cx, cy, R * 0.9, 0, TAU); ctx.stroke(); ctx.restore();
+    }
+    _arcAbout(p, m, ref, r, color, mid) {                 // _torqueArc's arc, about any point; mid = canvas angle of its middle
+      const sweep = Math.min(Math.abs(m) / ref, 1) * 120 * Math.PI / 180;
+      if (sweep < 1e-4) return;
+      const ctx = this.ctx, k = Math.min(sweep / (24 * Math.PI / 180), 1), q = this._P(p), cx = q[0], cy = q[1];
+      const a0 = mid - sweep / 2, a1 = mid + sweep / 2, R = r * this.ppm;
+      ctx.save(); ctx.strokeStyle = ctx.fillStyle = color; ctx.lineWidth = 9 * this.H / 1080 * Math.max(k, 0.25); ctx.lineCap = "round";
+      ctx.beginPath(); ctx.arc(cx, cy, R, a0, a1); ctx.stroke();
+      const end = m > 0 ? a0 : a1, dir = m > 0 ? -1 : 1;
+      const px = cx + R * Math.cos(end), py = cy + R * Math.sin(end);
+      const tx = -Math.sin(end) * dir, ty = Math.cos(end) * dir, hd = 0.07 * this.ppm * k;
+      ctx.beginPath(); ctx.moveTo(px + tx * hd, py + ty * hd);
+      ctx.lineTo(px - tx * hd * 0.2 - ty * hd * 0.72, py - ty * hd * 0.2 + tx * hd * 0.72);
+      ctx.lineTo(px - tx * hd * 0.2 + ty * hd * 0.72, py - ty * hd * 0.2 - tx * hd * 0.72); ctx.closePath(); ctx.fill();
+      ctx.restore();
+    }
+    _text(s, x, y, frac, color, align, weight) {
+      const ctx = this.ctx; ctx.font = `${weight || 400} ${frac * this.H}px ${HOUSE.fontSans}`;
+      ctx.fillStyle = color; ctx.textAlign = align || "left"; ctx.textBaseline = "alphabetic"; ctx.fillText(s, x, y);
+    }
+    _keycap(label, x, y, h) {                              // a little key: rounded box + label; returns its width
+      const ctx = this.ctx; ctx.save(); ctx.font = `600 ${h * 0.55}px ${HOUSE.fontSans}`;
+      const w = Math.max(h, ctx.measureText(label).width + h * 0.5), r = h * 0.18;
+      ctx.strokeStyle = HOUSE.muted; ctx.lineWidth = Math.max(1.5, h * 0.06); ctx.fillStyle = "rgba(255,255,255,0.06)";
+      ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+      ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = HOUSE.ink; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(label, x + w / 2, y + h * 0.53);
+      ctx.restore(); return w;
+    }
+    render() {
+      if (!this.W) return;
+      const ctx = this.ctx, C = TR.C, H = this.H, W = this.W;
+      ctx.fillStyle = HOUSE.bg; ctx.fillRect(0, 0, W, H);
+      const inGame = this.stage >= 2, live = this.mode === "game" || this.mode === "tip";
+      const Fw = inGame && live && this.wind ? this.wind.force(this.t) : 0;
+      this.Fw = Fw;
+      if (this.space) { this._drawWalker(0); this._hud(); return; }   // no wire, no forces: floating
+      // the wire, toward us
+      ctx.fillStyle = HOUSE.support; ctx.beginPath();
+      ctx.moveTo(this.sx(-0.012), this.sy(0)); ctx.lineTo(this.sx(0.012), this.sy(0));
+      ctx.lineTo(this.sx(0.075), H + 10); ctx.lineTo(this.sx(-0.075), H + 10); ctx.closePath(); ctx.fill();
+      if (this.mode !== "gone") this._drawWalker(Fw);
+      if (this.stage === 3) this._hud();
+    }
+    _drawWalker(Fw) {
+      const ctx = this.ctx, C = TR.C, [th, , ph, , s] = this.y;
+      const e = [Math.sin(th), Math.cos(th)], xb = [Math.cos(th), -Math.sin(th)];
+      const Wd = p => [p[0] * xb[0] + p[1] * e[0], p[0] * xb[1] + p[1] * e[1]];
+      if (this.space) { const F = TR.feetSpace(this.y); this._tf = p => [p[0] + F[0], p[1] + F[1]]; }   // free float: she drifts about the shared center of mass
+      if (this.mode === "fall") {
+        const { c0, v0, w0, tau } = this.fall, a = -w0 * tau, ca = Math.cos(a), sa = Math.sin(a);
+        const dx = v0[0] * tau, dy = v0[1] * tau - 0.5 * C.G * tau * tau;
+        this._tf = p => { const rx = p[0] - c0[0], ry = p[1] - c0[1]; return [c0[0] + ca * rx - sa * ry + dx, c0[1] + sa * rx + ca * ry + dy]; };
+      }
+      ctx.save();
+      if (this.mode === "ready") ctx.globalAlpha = Math.min(this.clock / 0.6, 1);   // she fades back in
+      const FIG = HOUSE.boundary, STROKE = 13 * this.H / 1080;
+      const hands = [C.H * e[0], C.H * e[1]], u = [Math.cos(ph), Math.sin(ph)];
+      const pc = [hands[0] + s * u[0], hands[1] + s * u[1]];
+      this._poly([[pc[0] - C.POLE_LEN / 2 * u[0], pc[1] - C.POLE_LEN / 2 * u[1]], [pc[0] + C.POLE_LEN / 2 * u[0], pc[1] + C.POLE_LEN / 2 * u[1]]], FIG, 0.056 * this.ppm);
+      const LEG = [[-0.13, 0.94], [-0.08, 0.5], [-0.025, 0.04]], LEGR = LEG.map(([a, b]) => [-a, b]);
+      const SH = [[-0.21, 1.42], [0.21, 1.42]];
+      [LEG, LEGR, [[-0.13, 0.94], [0.13, 0.94]], SH].forEach(pts => this._poly(pts.map(Wd), FIG, STROKE));
+      this._poly([[0, 0.94], [0, 1.47]].map(Wd), FIG, STROKE * 1.5);
+      const hs = 0.2 * Math.tanh(s / 0.2);                 // hands carry the pole up to 0.2 m; beyond that it slides through them
+      [-1, 1].forEach(side => {                            // elbows bend out by a share of the slack: continuous, never flips
+        const sh = Wd(SH[side < 0 ? 0 : 1]), hd = [hands[0] + (hs + side * 0.31) * u[0], hands[1] + (hs + side * 0.31) * u[1]];
+        const d = Math.hypot(hd[0] - sh[0], hd[1] - sh[1]), slack = Math.sqrt(Math.max(0.68 * 0.68 - d * d, 0)) / 2;   // arm 0.68 m (was 0.62; the hands dropped to 0.85 m)
+        this._poly([sh, [(sh[0] + hd[0]) / 2 + side * 0.45 * slack * xb[0], (sh[1] + hd[1]) / 2 + side * 0.45 * slack * xb[1]], hd], FIG, STROKE * 0.85);
+      });
+      const hc = this._P(Wd([0, 1.63])); ctx.fillStyle = FIG; ctx.beginPath(); ctx.arc(hc[0], hc[1], 0.115 * this.ppm, 0, TAU); ctx.fill();
+      ctx.restore();
+      if (this.mode === "fall") { this._tf = null; return; }          // no forces mid-tumble
+      if (this.space) { this._spaceArms(Wd, pc); this._tf = null; return; }   // in space: only her arms, equal and opposite
+      // external forces and their torques about her feet (counterclockwise positive)
+      const bc = [C.RCM * e[0], C.RCM * e[1]], wScale = 0.62 / (C.MB * C.G);
+      this._momentArm(bc); this._momentArm(pc);
+      const ref = 260;
+      this._torqueArc(-C.MB * C.G * bc[0], ref, 0.24, HOUSE.gravity);
+      this._torqueArc(-C.MP * C.G * pc[0], ref, 0.37, HOUSE.gravity);
+      this._torqueArc(-Fw * C.RCM * Math.cos(th), ref, 0.50, HOUSE.applied);   // the wind's torque about her feet
+      // the wire's push on her feet: whatever makes Σ F = Σ m a for walker + pole (mostly straight up,
+      // about her total weight). It acts AT the pivot, so it has no moment arm and no torque arc.
+      // (the wire's push at her feet is no longer drawn, 2026-12-02, Daniel: "drawing that normal force ... ended up
+      // being a mistake". _contactForce() is kept for reference.)
+      this._force(bc, [0, -C.MB * C.G * wScale], HOUSE.gravity);
+      this._force(pc, [0, -C.MP * C.G * wScale], HOUSE.gravity);
+      if (Fw) this._force(bc, [Fw * 0.0045, 0], HOUSE.applied);        // wind, drawn 4.5 mm per newton
+    }
+    // Contact force from the wire = Σ m a − weights − wind, from the same equations and controls the step uses.
+    _contactForce(Fw) {
+      const C = TR.C, y = this.y;
+      // a frozen frame is a paused moment, not a body at rest: use that instant's own accelerations
+      const u = this.stage < 2 ? TR.introControl(this.t, y) : TR.gameControl(y, this.act);
+      const [th, thd, ph, phd, s, sd] = y;
+      const d = TR.accel(y, u[0], u[1], Fw), thdd = d[1], phdd = d[3], sdd = d[5];
+      const e = [Math.sin(th), Math.cos(th)], a = [Math.cos(th), -Math.sin(th)];
+      const uu = [Math.cos(ph), Math.sin(ph)], w = [-Math.sin(ph), Math.cos(ph)];
+      const vd = 1;
+      const aB = [0, 1].map(i => vd * C.RCM * (thdd * a[i] - thd * thd * e[i]));
+      const aP = [0, 1].map(i => vd * (C.H * (thdd * a[i] - thd * thd * e[i]) + sdd * uu[i] + 2 * sd * phd * w[i] + s * phdd * w[i] - s * phd * phd * uu[i]));
+      return [C.MB * aB[0] + C.MP * aP[0] - Fw, C.MB * aB[1] + C.MP * aP[1] + (C.MB + C.MP) * C.G];
+    }
+    _hud() {
+      const H = this.H, W = this.W, pad = 0.045 * H, C = TR.C;
+      if (!this.space) this._scoreHud(pad);
+      this._keysHud(pad);
+    }
+    _scoreHud(pad) {
+      const H = this.H, W = this.W;
+      const shown = this.mode === "game" ? this.t : (this.mode === "ready" ? 0 : this.score);
+      this._text(`${shown.toFixed(1)} s`, pad, pad + 0.04 * H, 0.045, HOUSE.spring, "left", 600);
+      this._text(`best ${this.best.toFixed(1)} s`, pad, pad + 0.08 * H, 0.025, HOUSE.muted);
+      const lvl = this.mode === "game" || this.mode === "tip" ? this.wind.level(this.t) : 0;
+      this._text(`wind ${Math.round(lvl)} N`, W - pad, pad + 0.035 * H, 0.03, HOUSE.applied, "right");
+      if (this.mode === "ready" && this.clock > 0.6) this._text("press space to start", W / 2, 0.11 * H, 0.034, HOUSE.ink, "center", 600);
+    }
+    _keysHud(pad) {
+      const H = this.H, W = this.W;
+      // the keys, lower right: [Z][X] twist   [←][→] slide
+      const kh = 0.042 * H, gap = kh * 0.18, y = H - pad - kh - 0.085 * H, lab = 0.026;   // clear of reveal's slide number + arrows
+      const ctx = this.ctx; ctx.font = `400 ${lab * H}px ${HOUSE.fontSans}`;
+      const wT = ctx.measureText("twist").width, wS = ctx.measureText("slide").width;
+      let x = W - pad - (kh * 4 + gap * 2 + wT + wS + kh * 1.3 + gap * 2);
+      x += this._keycap("Z", x, y, kh) + gap; x += this._keycap("X", x, y, kh) + gap;
+      this._text("twist", x, y + kh * 0.68, lab, HOUSE.muted); x += wT + kh * 1.3;
+      x += this._keycap("←", x, y, kh) + gap; x += this._keycap("→", x, y, kh) + gap;
+      this._text("slide", x, y + kh * 0.68, lab, HOUSE.muted);
+    }
+  }
+
+  function mountTightrope(section) {
+    if (!section.querySelector(".simcanvas")) section.insertAdjacentHTML("beforeend", `<canvas class="simcanvas" style="cursor:default"></canvas>`);
+    const canvas = section.querySelector(".simcanvas");
+    const readonly = window.self !== window.top;
+    const sim = new Tightrope(canvas, { section, readonly });
+    // stage 3 only: the game takes ←/→/Z/X/space from the deck (capture phase, before reveal sees them)
+    const isCurrent = () => window.Reveal && Reveal.getCurrentSlide && Reveal.getCurrentSlide() === section;
+    window.addEventListener("keydown", ev => {
+      if (!isCurrent() || ev.metaKey || ev.ctrlKey || ev.altKey) return;
+      if (sim.keydown(ev)) { ev.preventDefault(); ev.stopImmediatePropagation(); }
+    }, true);
+    window.addEventListener("keyup", ev => { if (isCurrent() && sim.keyup(ev)) { ev.preventDefault(); ev.stopImmediatePropagation(); } }, true);
+    window.addEventListener("blur", () => { sim.keys = {}; });
+    let raf = null;
+    sim.start = () => { if (raf) return; sim.last = null; const loop = now => { sim.step(now); raf = requestAnimationFrame(loop); }; raf = requestAnimationFrame(loop); };
+    sim.stop = () => { if (raf) { cancelAnimationFrame(raf); raf = null; } };
+    window.addEventListener("resize", () => { sim.resize(); sim.render(); });
+    sim.resize(); sim.render();
+    return sim;
+  }
+
   // Dispatcher: pick the preset from data-sim (default projectile).
   // The closed vocabulary of data-sim values, so mount() can tell "no attribute" (fall back to the
   // projectile, as it always has) from "an attribute nobody implemented" (say so). Keep in step with
@@ -6348,7 +6848,7 @@
     "projectile2d", "2d", "projectile2d-pair", "pair2d",
     "deflect", "game", "circle", "circular", "oscillator", "spring",
     "oscillator-game", "springgame", "attractor2d", "attractor", "grab", "launcher", "launchergame", "launcher-cliff", "launchercliff",
-    "platformbounce", "frictionramp", "coupledmass", "driven", "collision", "machpipe"
+    "platformbounce", "frictionramp", "coupledmass", "driven", "collision", "machpipe", "tightrope"
   ]);
 
   function mount(section) {
@@ -6385,6 +6885,7 @@
     if (kind === "coupledmass") return mountCoupledMass(section);
     if (kind === "collision") return mountCollision(section);
     if (kind === "machpipe") return mountMachPipe(section);
+    if (kind === "tightrope") return mountTightrope(section);
     return mountProjectile(section);
   }
 
@@ -6547,5 +7048,5 @@
     return sim;
   }
 
-  window.Interactive = { Projectile, Projectile2D, HandLift, HandLiftEnergy, DeflectGame, Circular, Oscillator, SpringGame, Attractor2D, Grab, LauncherGame, PlatformBounce, FrictionRamp, CoupledMass, Driven, Collision1D, MachPipe, mount, HOUSE, betaOf, dragStep, dragAdvance, histAt };
+  window.Interactive = { Projectile, Projectile2D, HandLift, HandLiftEnergy, DeflectGame, Circular, Oscillator, SpringGame, Attractor2D, Grab, LauncherGame, PlatformBounce, FrictionRamp, CoupledMass, Driven, Collision1D, MachPipe, Tightrope, mount, HOUSE, betaOf, dragStep, dragAdvance, histAt };
 })();

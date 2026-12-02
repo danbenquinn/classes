@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-52 -10 826 170" width="826" height="170">
+<path d="M 130 100 L -11 100 A 11 11 0 0 0 -11 122 L 59 122 q 20 0 20 18 q 0 14 -14 14 q -10 0 -10 -10" fill="none" stroke="#b9bdc3" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="146" y="86" width="494" height="28" fill="#2f63c4"/>
+<rect x="146" y="91" width="494" height="4" fill="#ffffff" fill-opacity="0.28"/>
+<rect x="146" y="108" width="494" height="6" fill="#1f4690"/>
+<rect x="128" y="83" width="22" height="34" rx="9" fill="#ecebe6"/>
+<path d="M 636 80 L 740 80 Q 744 80 744 84 L 744 91 Q 744 95 739 95 L 688 118 L 636 118 Z" fill="#ecebe6"/>
+<rect x="658" y="80" width="15" height="10" rx="2" fill="#4a4d52"/>
+<rect x="429" y="89" width="12" height="22" rx="3" fill="none" stroke="#ecebe6" stroke-width="2" stroke-dasharray="4 3"/>
+<line x1="126" y1="100" x2="148" y2="100" stroke="#8d939b" stroke-width="4" stroke-linecap="round"/>
+<line x1="154" y1="100" x2="425" y2="100" stroke="#f2f2ef" stroke-width="4.5" stroke-linecap="round" stroke-dasharray="10 8"/>
+<line x1="441" y1="76" x2="441" y2="42" stroke="#9aa0a6" stroke-width="1.6" stroke-dasharray="4.0 4.0"/>
+<line x1="664" y1="76" x2="664" y2="42" stroke="#9aa0a6" stroke-width="1.6" stroke-dasharray="4.0 4.0"/>
+<line x1="450.0" y1="50" x2="655.0" y2="50" stroke="#f2f2ef" stroke-width="2.6"/>
+<path d="M 441 50 l 12.0 -7.0 l 0 14.0 z" fill="#f2f2ef"/>
+<path d="M 664 50 l -12.0 -7.0 l 0 14.0 z" fill="#f2f2ef"/>
+<text x="552.5" y="34.0" text-anchor="middle" font-family="Inter, -apple-system, 'Segoe UI', sans-serif" font-size="34.0" fill="#f2f2ef"><tspan font-style="italic">ℓ</tspan></text>
+</svg>
